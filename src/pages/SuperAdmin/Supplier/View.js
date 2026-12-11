@@ -1008,7 +1008,9 @@ function Row(props) {
               onClick={() => viewAction(row)}>
               <RemoveRedEyeIcon />
             </Button>
-            {row.created_myself && row.is_approved == 0 ? (
+            {row.created_myself &&
+            (row.is_approved == 0 ||
+              (row.is_approved == 1 && row.own_supplier)) ? (
               <Button
                 variant='contained'
                 color='primary'
