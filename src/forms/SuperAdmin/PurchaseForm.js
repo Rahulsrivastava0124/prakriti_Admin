@@ -75,6 +75,7 @@ import { checkCertificateNo } from "actions/superadmin/stocks.actions";
 import { materialList } from "actions/superadmin/material.actions";
 import { sizeListRaw } from "actions/superadmin/size.actions";
 import CloseIcon from "@mui/icons-material/Close";
+import EditIcon from "@mui/icons-material/Edit";
 import { withSnackbar } from "notistack";
 import LoadingButton from "@mui/lab/LoadingButton";
 import withRouter from "src/helpers/withRouter";
@@ -161,6 +162,7 @@ const resolvePurchaseType = (source = {}, fallback = null) => {
 class PurchaseForm extends React.Component {
   constructor(props) {
     super(props);
+    this.productFormRef = React.createRef();
 
     let formData = "formData" in this.props ? this.props.formData : null;
     const normalizedType = resolvePurchaseType(formData, formData);
@@ -952,8 +954,10 @@ class PurchaseForm extends React.Component {
             is_new_product: false,
           }));
 
-        // Mark pre-store items with source
-        let preStoreProducts = (state.prePurchaseItems || []).map(
+        // Mark pre-store items with source (drafts never belong to a return)
+        let preStoreProducts = (
+          props.isReturnForm ? [] : state.prePurchaseItems || []
+        ).map(
           (product) => ({
             ...product,
             pre_store_id: product.id,
@@ -966,9 +970,9 @@ class PurchaseForm extends React.Component {
         // Preserve any existing pre-store items already present in state.formValues
         const existingProducts =
           (state.formValues && state.formValues.products) || [];
-        const existingPreStore = existingProducts.filter(
-          (p) => p && p.source === "pre-store",
-        );
+        const existingPreStore = props.isReturnForm
+          ? []
+          : existingProducts.filter((p) => p && p.source === "pre-store");
 
         // Build a map of combined pre-store items keyed by pre_store_id to avoid duplicates
         const combinedPreStoreMap = {};
@@ -1049,7 +1053,9 @@ class PurchaseForm extends React.Component {
     });
 
     // Merge with pre-store items (skip any locally deleted pre-store ids)
-    let preStoreProducts = (this.state.prePurchaseItems || [])
+    let preStoreProducts = (
+      this.state.isReturnForm ? [] : this.state.prePurchaseItems || []
+    )
       .filter((product) => product && !this.isLocallyDeleted(product))
       .map((product) => ({
         ...product,
@@ -1115,8 +1121,9 @@ class PurchaseForm extends React.Component {
     // existing products. Prefer checking props change (Redux update) so we
     // always incorporate the latest server response.
     if (
-      this.props.prePurchaseItems != prevProps.prePurchaseItems ||
-      this.state.prePurchaseItems != prevState.prePurchaseItems
+      !this.state.isReturnForm &&
+      (this.props.prePurchaseItems != prevProps.prePurchaseItems ||
+        this.state.prePurchaseItems != prevState.prePurchaseItems)
     ) {
       const latestPreStore =
         this.props.prePurchaseItems || this.state.prePurchaseItems || [];
@@ -2020,7 +2027,165 @@ class PurchaseForm extends React.Component {
         sub_category_id: false,
       },
       materialFormErrors: [],
+      // index in formValues.products of the item open for editing; null when adding
+      editingIndex: null,
     };
+  };
+
+  handleProductEdit = (index) => {
+    const item = this.state.formValues.products[index];
+    if (!item) return;
+
+    const isMaterial = item.product_type === "material";
+    const product = isMaterial
+      ? null
+      : _.find(this.state.productList || [], { id: item.product_id });
+    const sourceMaterials = isMaterial
+      ? this.state.materialList || []
+      : (product && product.materials) || [];
+
+    // Edit API sends purities as a joined string; the purity select needs the
+    // option objects, so take them from the product/material master data.
+    const materials = (item.materials || []).map((m) => {
+      const src = _.find(sourceMaterials, { id: m.material_id });
+      let purities = Array.isArray(m.purities)
+        ? m.purities
+        : src && Array.isArray(src.purities)
+          ? src.purities
+          : [];
+      if (!isEmpty(m.purity_id) && !_.find(purities, { id: m.purity_id })) {
+        purities = [
+          ...purities,
+          { id: m.purity_id, name: m.purity_name || "", value: "" },
+        ];
+      }
+      return {
+        ...m,
+        group: m.group !== undefined ? m.group : src ? src.group : undefined,
+        unit_name: m.unit_name || (src ? src.unit_name : ""),
+        purities: purities,
+      };
+    });
+
+    // Keep the item's original tax rate unless the item already carries one.
+    let tax_percentage = item.tax_percentage;
+    let tax_info = item.tax_info || (product ? product.tax_info : null);
+    if (tax_percentage === undefined || tax_percentage === null) {
+      const base =
+        (parseFloat(item.sub_price) || 0) +
+        (parseFloat(item.making_charge) || 0) +
+        (parseFloat(item.rep) || 0);
+      tax_percentage =
+        base > 0
+          ? Math.round(((parseFloat(item.tax) || 0) / base) * 10000) / 100
+          : 0;
+      // untaxed item: stop the product's default GST from being applied
+      if (tax_percentage == 0) tax_info = null;
+    }
+    const supplierGst = this.state.supplier_gst_no || "";
+    const gst_type =
+      item.gst_type ||
+      (supplierGst.substring(0, 2) == "19" ? "cgst_sgst" : "igst");
+
+    const defaults = this.getDefaultProductFormData();
+    this.setState({
+      productDialog: true,
+      editingIndex: index,
+      current_image: [],
+      sizeList: product ? product.sizes || [] : this.state.sizeList,
+      productFormValues: {
+        ...defaults.productFormValues,
+        ...item,
+        material_id: isMaterial
+          ? item.material_id || (materials[0] ? materials[0].material_id : "")
+          : "",
+        materials: materials,
+        tax_info: tax_info,
+        has_certificate:
+          item.has_certificate !== undefined
+            ? item.has_certificate
+            : product
+              ? (product.certificates || []).length > 0
+              : !isEmpty(item.certificate_no),
+        tax_percentage: tax_percentage,
+        gst_type: gst_type,
+        making_charge: item.making_charge || 0,
+        rep: item.rep || 0,
+      },
+      productFormErrors: defaults.productFormErrors,
+      materialFormErrors: materials.map(() => ({
+        weight: false,
+        pakka_weight: false,
+        quantity: false,
+        material_id: false,
+        purity_id: false,
+        unit_id: false,
+        rate: false,
+      })),
+    }, () => {
+      // normalise totals (edit API sends total_weight as display text)
+      this.calculatePrice();
+      if (this.productFormRef.current) {
+        this.productFormRef.current.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    });
+  };
+
+  handleProductEditSubmit = async () => {
+    const index = this.state.editingIndex;
+    const original = this.state.formValues.products[index];
+    if (!original) return;
+
+    if (this.productFormValidate()) return;
+
+    const productFormValues = this.state.productFormValues;
+    if (
+      productFormValues.product_type != "material" &&
+      !isEmpty(productFormValues.certificate_no) &&
+      productFormValues.certificate_no != original.certificate_no
+    ) {
+      let res = await checkCertificateNo({
+        certificate_no: productFormValues.certificate_no,
+      });
+      if (res.data.success && res.data.data.is_exist) {
+        return this.props.enqueueSnackbar("Certificate # is duplicate.", {
+          variant: "error",
+        });
+      }
+    }
+
+    const newImage = this.state.current_image[0]?.data_url;
+    const updatedItem = {
+      ...original,
+      ...productFormValues,
+      // keep identity so the update API edits this row instead of adding one
+      id: original.id,
+      pre_store_id: original.pre_store_id,
+      source: original.source,
+      is_new_product: original.is_new_product,
+      current_image: newImage || original.current_image,
+      is_edited: true,
+    };
+
+    const products = [...this.state.formValues.products];
+    products[index] = updatedItem;
+    const defaults = this.getDefaultProductFormData();
+    this.setState(
+      {
+        productDialog: false,
+        current_image: [],
+        ...defaults,
+        formValues: { ...this.state.formValues, products: products },
+      },
+      () => this.handleCalculateMainPrice(products),
+    );
+    this.props.enqueueSnackbar(
+      "Item updated. Save the purchase to apply changes.",
+      { variant: "success" },
+    );
   };
 
   handleMaterialFormChange = (event, index, key) => {
@@ -2233,6 +2398,7 @@ class PurchaseForm extends React.Component {
     if (reason && reason == "backdropClick") return;
     this.setState({
       productDialog: false,
+      editingIndex: null,
     });
   };
 
@@ -2240,10 +2406,17 @@ class PurchaseForm extends React.Component {
     this.setState({
       deletingIndex: index,
       deleteDialogOpen: true,
+      // row indexes shift on delete, so drop any edit in progress
+      ...(this.state.editingIndex !== null
+        ? { productDialog: false, editingIndex: null }
+        : {}),
     });
   };
 
   handleProductSubmit = async () => {
+    if (this.state.editingIndex !== null) {
+      return this.handleProductEditSubmit();
+    }
     console.log(this.state);
     let hasErr = this.productFormValidate();
 
@@ -2459,6 +2632,7 @@ class PurchaseForm extends React.Component {
       productFormValues.product_type != "material"
     ) {
       for (let i = 0; i < this.state.formValues.products.length; i++) {
+        if (i === this.state.editingIndex) continue;
         if (
           productFormValues.certificate_no ==
           this.state.formValues.products[i].certificate_no
@@ -3652,7 +3826,7 @@ class PurchaseForm extends React.Component {
 
             {}
             {this.state.productDialog ? (
-              <Box sx={{ flexGrow: 1, m: 0.5 }}>
+              <Box sx={{ flexGrow: 1, m: 0.5 }} ref={this.productFormRef}>
                 <Grid
                   container
                   spacing={2}
@@ -3725,7 +3899,18 @@ class PurchaseForm extends React.Component {
                                             </Select>
                                         </FormControl>*/}
 
-                    {formValues.type == "product" ? (
+                    {this.state.editingIndex !== null ? (
+                      <TextField
+                        label={
+                          productFormValues.product_type == "material"
+                            ? "Material"
+                            : "Product"
+                        }
+                        value={productFormValues.product_name || ""}
+                        fullWidth
+                        disabled
+                      />
+                    ) : formValues.type == "product" ? (
                       <Autocomplete
                         className="autocomplete-selectbox"
                         fullWidth
@@ -4810,7 +4995,7 @@ class PurchaseForm extends React.Component {
                         // disabled={this.saveDisabled()}
                         onClick={this.handleProductSubmit}
                       >
-                        Save
+                        {this.state.editingIndex !== null ? "Update" : "Save"}
                       </Button>
                       <Button
                         variant="outlined"
@@ -4850,7 +5035,7 @@ class PurchaseForm extends React.Component {
                     <TableCell>Tax</TableCell>
                     <TableCell>Total</TableCell>
                     {!this.state.isReturnForm ? (
-                      <TableCell sx={{ width: "60px" }}>Action</TableCell>
+                      <TableCell sx={{ width: "100px" }}>Action</TableCell>
                     ) : null}
                   </TableRow>
                 </TableHead>
@@ -4873,8 +5058,8 @@ class PurchaseForm extends React.Component {
                                       this.handleCheckBox(e, index)
                                     }
                                     checked={
-                                      this.state.return_products[index]
-                                        .is_return
+                                      !!this.state.return_products[index]
+                                        ?.is_return
                                     }
                                   />
                                 ) : null}
@@ -5016,7 +5201,15 @@ class PurchaseForm extends React.Component {
                             <TableCell>{priceFormat(item.tax)}</TableCell>
                             <TableCell>{priceFormat(item.total)}</TableCell>
                             {!this.state.isReturnForm ? (
-                              <TableCell>
+                              <TableCell sx={{ whiteSpace: "nowrap" }}>
+                                <IconButton
+                                  color="primary"
+                                  aria-label="Edit item"
+                                  title="Edit item"
+                                  onClick={() => this.handleProductEdit(index)}
+                                >
+                                  <EditIcon />
+                                </IconButton>
                                 <IconButton
                                   className="del-icon"
                                   color="error"
@@ -6328,9 +6521,8 @@ class PurchaseForm extends React.Component {
                         >
                           Close
                         </Button>
-                        {this.state.return_products.length &&
-                        this.state.return_products[actionProductIndex]
-                          .is_return ? (
+                        {this.state.return_products[actionProductIndex]
+                          ?.is_return ? (
                           <Button
                             variant="outlined"
                             onClick={this.handleCancelReturn}
