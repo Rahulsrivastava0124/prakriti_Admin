@@ -127,6 +127,9 @@ const debounce = (func, wait) => {
   };
 };
 
+const isAcceptedPurchase = (formData) =>
+  !!formData && formData.is_approved == 1;
+
 const resolvePurchaseType = (source = {}, fallback = null) => {
   if (!source) {
     source = {};
@@ -956,7 +959,9 @@ class PurchaseForm extends React.Component {
 
         // Mark pre-store items with source (drafts never belong to a return)
         let preStoreProducts = (
-          props.isReturnForm ? [] : state.prePurchaseItems || []
+          props.isReturnForm || isAcceptedPurchase(props.formData)
+            ? []
+            : state.prePurchaseItems || []
         ).map(
           (product) => ({
             ...product,
@@ -970,7 +975,8 @@ class PurchaseForm extends React.Component {
         // Preserve any existing pre-store items already present in state.formValues
         const existingProducts =
           (state.formValues && state.formValues.products) || [];
-        const existingPreStore = props.isReturnForm
+        const existingPreStore =
+          props.isReturnForm || isAcceptedPurchase(props.formData)
           ? []
           : existingProducts.filter((p) => p && p.source === "pre-store");
 
@@ -1054,7 +1060,7 @@ class PurchaseForm extends React.Component {
 
     // Merge with pre-store items (skip any locally deleted pre-store ids)
     let preStoreProducts = (
-      this.state.isReturnForm ? [] : this.state.prePurchaseItems || []
+      this.excludesDrafts() ? [] : this.state.prePurchaseItems || []
     )
       .filter((product) => product && !this.isLocallyDeleted(product))
       .map((product) => ({
@@ -1121,7 +1127,7 @@ class PurchaseForm extends React.Component {
     // existing products. Prefer checking props change (Redux update) so we
     // always incorporate the latest server response.
     if (
-      !this.state.isReturnForm &&
+      !this.excludesDrafts() &&
       (this.props.prePurchaseItems != prevProps.prePurchaseItems ||
         this.state.prePurchaseItems != prevState.prePurchaseItems)
     ) {
@@ -1982,6 +1988,13 @@ class PurchaseForm extends React.Component {
       productFormValues: productFormValues,
     });
   };
+
+  // Accepted purchase opened for edit: only in-stock items may change.
+  isApprovedEdit = () =>
+    !this.state.isCreateFrom && isAcceptedPurchase(this.state.formData);
+
+  // Unsaved pre-store drafts only belong to new or pending purchases.
+  excludesDrafts = () => this.state.isReturnForm || this.isApprovedEdit();
 
   getDefaultProductFormData = () => {
     return {
@@ -3678,6 +3691,7 @@ class PurchaseForm extends React.Component {
                   onChange={this.handlePurchasTypeChange}
                   disabled={!this.state.isCreateFrom}
                   endAdornment={
+                    this.isApprovedEdit() ? null : (
                     <InputAdornment position="end">
                       <Tooltip
                         title={
@@ -3703,6 +3717,7 @@ class PurchaseForm extends React.Component {
                         </Button>
                       </Tooltip>
                     </InputAdornment>
+                    )
                   }
                 >
                   <MenuItem value="product">Product</MenuItem>
@@ -5202,24 +5217,32 @@ class PurchaseForm extends React.Component {
                             <TableCell>{priceFormat(item.total)}</TableCell>
                             {!this.state.isReturnForm ? (
                               <TableCell sx={{ whiteSpace: "nowrap" }}>
-                                <IconButton
-                                  color="primary"
-                                  aria-label="Edit item"
-                                  title="Edit item"
-                                  onClick={() => this.handleProductEdit(index)}
-                                >
-                                  <EditIcon />
-                                </IconButton>
-                                <IconButton
-                                  className="del-icon"
-                                  color="error"
-                                  component="label"
-                                  onClick={() =>
-                                    this.handleProductDelete(index)
-                                  }
-                                >
-                                  <CloseIcon />
-                                </IconButton>
+                                {!this.isApprovedEdit() || item.in_stock ? (
+                                  <IconButton
+                                    color="primary"
+                                    aria-label="Edit item"
+                                    title="Edit item"
+                                    onClick={() => this.handleProductEdit(index)}
+                                  >
+                                    <EditIcon />
+                                  </IconButton>
+                                ) : (
+                                  <Typography variant="caption" color="text.secondary">
+                                    Not in stock
+                                  </Typography>
+                                )}
+                                {!this.isApprovedEdit() ? (
+                                  <IconButton
+                                    className="del-icon"
+                                    color="error"
+                                    component="label"
+                                    onClick={() =>
+                                      this.handleProductDelete(index)
+                                    }
+                                  >
+                                    <CloseIcon />
+                                  </IconButton>
+                                ) : null}
                               </TableCell>
                             ) : null}
                           </TableRow>

@@ -427,6 +427,29 @@ class PurchasePage extends Component {
                   ],
                 },
                 {
+                  // accepted purchase from own supplier: only items still in own stock can be edited
+                  label: "Edit",
+                  onClick: this.handleEdit,
+                  color: "primary",
+                  show:
+                    hasPermission(this.state.permissions, "purchase", "edit") &&
+                    this.props.query.get("all_purchase") != 1,
+                  conditions: [
+                    {
+                      key: "created_myself",
+                      value: true,
+                    },
+                    {
+                      key: "approve_status",
+                      value: "Accepted",
+                    },
+                    {
+                      key: "own_supplier",
+                      value: true,
+                    },
+                  ],
+                },
+                {
                   label: "View",
                   onClick: this.handleView,
                   color: "primary",
