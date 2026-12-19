@@ -61,7 +61,9 @@ class PurchaseEditPage extends Component {
           {this.state.purchase ? (
             <>
               {this.state.purchase.created_myself &&
-              this.state.purchase.is_approved == 0 ? (
+              (this.state.purchase.is_approved == 0 ||
+                (this.state.purchase.is_approved == 1 &&
+                  this.state.purchase.own_supplier)) ? (
                 <PurchaseForm
                   key={`${this.state.id}-${purchaseType}`}
                   formData={this.state.purchase}
