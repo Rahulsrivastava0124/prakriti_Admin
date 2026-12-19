@@ -1,5 +1,5 @@
 # Use an official Node.js runtime as a parent image
-FROM node:14-alpine AS build
+FROM node:22-alpine AS build
 
 # Set the working directory
 WORKDIR /app
@@ -10,8 +10,8 @@ COPY package*.json ./
 # Install build dependencies
 RUN apk add --no-cache build-base autoconf automake libtool nasm libpng-dev
 
-# Install dependencies
-RUN npm install
+# Install exactly what package-lock.json pins (npm install on old npm ignored it)
+RUN npm ci
 
 # Copy the rest of the application code
 COPY . .
